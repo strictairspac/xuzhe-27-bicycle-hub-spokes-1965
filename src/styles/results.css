@@ -36,3 +36,15 @@
 .plot-diagram polyline { stroke: var(--accent); stroke-width: 2.5px; fill: none; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .plot-diagram polyline[data-tone=neutral] { stroke: var(--muted); stroke-dasharray: 6 5; }
 .plot-diagram polyline[data-tone=warn] { stroke: var(--warn); }
+
+.stock-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 8px; }
+.stock-table th, .stock-table td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+.stock-table th:first-child, .stock-table td:first-child { text-align: left; }
+.stock-table th { color: var(--muted); font-weight: 600; }
+.stock-table tr.tight td { color: var(--warn); font-weight: 600; }
+.alloc-list { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 4px; font: 600 13px var(--code); }
+.feedback-list { list-style: none; padding: 8px 10px; margin: 0 0 12px; border: 1px solid var(--warn); border-radius: 2px; display: grid; gap: 4px; }
+.feedback-list li { font-size: 13px; color: var(--warn); }
+.hint { font-size: 12px; margin-top: 8px; }
+.history-card { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+.run-choice small { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

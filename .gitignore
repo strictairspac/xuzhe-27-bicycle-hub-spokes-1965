@@ -21,6 +21,7 @@ out/
 .output/
 .cache/
 .vite/
+.test-build/
 .parcel-cache/
 coverage/
 __pycache__/

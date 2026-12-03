@@ -1,4 +1,5 @@
-import type { Finding, Item, Mark, Parameters, Result } from '../core/types'
+import type { BlockedWheel, Finding, Handoff, Item, Mark, Parameters, Result, SidePlan } from '../core/types'
+import { remainingStock } from '../core/inventory'
 import { lacingDiagram, spokeLength } from './wheelGeometry'
 
 const datum = (item: Item, key: string) => Number(item.values[key])
@@ -9,32 +10,28 @@ const clean = (value: string | number | undefined, fallback: number, min: number
 const precision = (number: number) => number.toFixed(2)
 const stockTolerance = 0.00001
 
-export function evaluate(items: Item[], parameters: Parameters): Result {
+// 试算只做模拟配料：现货以“在架件数 − 已签发占料”的剩余现货为准，本函数不产生任何占料
+export function evaluate(items: Item[], parameters: Parameters, handoffs: Handoff[] = []): Result {
   const crosses = Math.floor(clean(parameters.crosses, 3, 0, 6))
   const bore = clean(parameters.holeDiameter, 2.5, 2, 4)
   const under = clean(parameters.shortfall, 1, 0, 3)
   const over = clean(parameters.overlap, 1, 0, 3)
-  const stock = new Map<number, number>()
+  const stock = remainingStock(items, handoffs)
   const wheels = new Map<string, Item[]>()
   const findings: Finding[] = []
   const marks: Mark[] = []
+  const sidePlans: SidePlan[] = []
+  const blocked: BlockedWheel[] = []
   let prepared = 0
   let waiting = 0
   let invalid = 0
-  let reserved = 0
+  let needed = 0
   let diagram: ReturnType<typeof lacingDiagram> | undefined
   for (const item of items) {
-    if (item.values.kind === '辐条') {
-      const length = datum(item, 'diameter')
-      const count = datum(item, 'count')
-      if (Number.isFinite(length) && length > 0 && Number.isInteger(count) && count > 0) {
-        stock.set(length, (stock.get(length) ?? 0) + count)
-      }
-    } else {
-      const rows = wheels.get(item.group) ?? []
-      rows.push(item)
-      wheels.set(item.group, rows)
-    }
+    if (item.values.kind === '辐条') continue
+    const rows = wheels.get(item.group) ?? []
+    rows.push(item)
+    wheels.set(item.group, rows)
   }
 
   for (const [name, rows] of wheels) {
@@ -46,6 +43,7 @@ export function evaluate(items: Item[], parameters: Parameters): Result {
     const [right] = rights
     const flag = (description: string) => {
       invalid += 1
+      blocked.push({ wheel: name, reason: description })
       findings.push({ id: rows[0].id, title: name, value: '核对尺码', detail: description, tone: 'warn' })
     }
     if (rims.length !== 1 || lefts.length !== 1 || rights.length !== 1) {
@@ -86,7 +84,8 @@ export function evaluate(items: Item[], parameters: Parameters): Result {
     const chosen = choices[0]
     if (chosen) {
       prepared += 1
-      reserved += count
+      needed += count
+      // 模拟扣减剩余现货，保证后续轮组按扣减后的余量继续配料；这里不写回任何状态
       for (const selected of [chosen.leftLength, chosen.rightLength]) stock.set(selected, (stock.get(selected) ?? 0) - sideCount)
     } else {
       waiting += 1
@@ -94,28 +93,33 @@ export function evaluate(items: Item[], parameters: Parameters): Result {
     if (!diagram) diagram = lacingDiagram(diameter, flanges[0].diameter, count, crosses, name)
 
     for (const [index, flange] of [left, right].entries()) {
-      const label = index === 0 ? '左' : '右'
+      const side: '左' | '右' = index === 0 ? '左' : '右'
       const target = lengths[index]
       const select = chosen ? (index === 0 ? chosen.leftLength : chosen.rightLength) : undefined
       const options = candidateLists[index]
+      const plan: SidePlan = { wheel: name, side, target, sideCount, candidates: options, ...(select !== undefined ? { pickedLength: select } : {}) }
+      sidePlans.push(plan)
       const detail = select === undefined
-        ? `试算 ${precision(target)} mm × ${sideCount} 根。${options.length ? `本侧有 ${options.join(' / ')} mm 可选，组合未凑齐，未预留。` : '本侧没有足量且在容差内的规格。'}`
-        : `试算 ${precision(target)} mm × ${sideCount} 根，拟用 ${select} mm，偏差 ${select - target > 0 ? '+' : ''}${precision(select - target)} mm。`
+        ? `试算 ${precision(target)} mm × ${sideCount} 根。${options.length ? `本侧有 ${options.join(' / ')} mm 可选，组合未凑齐，未占料。` : '本侧没有足量且在容差内的规格，未占料。'}`
+        : `试算 ${precision(target)} mm × ${sideCount} 根，拟用 ${select} mm，偏差 ${select - target > 0 ? '+' : ''}${precision(select - target)} mm；签发时才实际占料。`
       findings.push({
-        id: flange.id, title: `${name} · ${label}侧`, detail, value: select === undefined ? '待补料' : `${select} mm`, tone: select === undefined ? 'warn' : 'good',
+        id: flange.id, title: `${name} · ${side}侧`, detail, value: select === undefined ? '待补料' : `${select} mm`, tone: select === undefined ? 'warn' : 'good',
       })
-      marks.push({ label: `${name} ${label}`, value: Number(target.toFixed(2)), limit: select, group: select === undefined ? '待补料' : `拟用 ${select} mm` })
+      marks.push({ label: `${name} ${side}`, value: Number(target.toFixed(2)), limit: select, group: select === undefined ? '待补料' : `拟用 ${select} mm` })
     }
   }
-  return {
+  const metric: Result = {
     headline: wheels.size ? `${prepared} 副可齐料，${waiting} 副待补料${invalid ? `，${invalid} 副待复测` : ''}` : '先登记轮圈和两侧法兰',
-    summary: '试算按台账顺序为整副轮组预留现货。先以实物核对厂商的编法许可和辐帽啮合长度。',
+    summary: '试算按剩余现货（在架件数扣除已签发占料）模拟配料，不预留任何料；实际占料只在交接页签发或改签成功时发生。先以实物核对厂商的编法许可和辐帽啮合长度。',
     metrics: [
       { label: '试算编法', value: crosses ? `${crosses} 交叉` : '径向零交叉', detail: '两侧采用相同交叉数' },
-      { label: '建议备料', value: `${reserved} 根`, detail: '按实际领料根数扣减共用现货' },
+      { label: '试算需料', value: `${needed} 根`, detail: '仅模拟扣减剩余现货，签发时才占料' },
       { label: '尺寸需复测', value: `${invalid} 副`, detail: '孔数、尺寸或交叉几何待核对' },
     ],
     findings,
     plot: { title: '两侧名义长度与拟用规格', unit: 'mm', variant: 'range', marks, ...(diagram ? { layout: diagram } : {}) },
+    sidePlans,
+    blocked,
   }
+  return metric
 }

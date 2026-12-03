@@ -1,8 +1,9 @@
 import type { Handoff, Snapshot } from './types'
 import { meta } from './workspace'
 
-export function exportHandoff(run: Snapshot, handoff?: Handoff) {
-  const text = JSON.stringify({ workspace: meta.title, run, handoff: handoff ?? null }, null, 2)
+export function exportHandoff(run: Snapshot, handoffs: Handoff[]) {
+  const chain = handoffs.filter(handoff => handoff.runId === run.id)
+  const text = JSON.stringify({ workspace: meta.title, run, handoff: chain.find(item => item.status === 'active') ?? null, chain }, null, 2)
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json;charset=utf-8' }))
   const anchor = Object.assign(document.createElement('a'), {
     href: url,
